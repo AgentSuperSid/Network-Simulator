@@ -1,5 +1,14 @@
 # Network Simulator Collaboration Brief
 
+## Canonical workspace
+
+The only active local project folder on this computer is `C:\Users\Anvitha\Documents\ChatGPT\Network Simulation`.
+
+- Run all edits, builds, tests, and Git commands from that exact folder.
+- Do not use `A:\Network-Simulator` as a working copy; it is maintained only as a synchronized fallback.
+- Do not work from nested or archived copies of the repository.
+- Before editing, confirm the repository root and current branch with `git rev-parse --show-toplevel` and `git status --short --branch`.
+
 ## Product direction
 
 Build an educational network simulator that starts with a readable topology and progressively reveals frames, packets, segments, bytes, and bits as the learner zooms in. It must remain visual and low-text, while making failures, corruption, forwarding, and recovery understandable.

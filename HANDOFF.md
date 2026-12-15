@@ -2,6 +2,8 @@
 
 Append a dated entry after each work session. Include owner, roadmap item, changed files, verification, assumptions, and unresolved questions.
 
+**Canonical local project folder:** `C:\Users\Anvitha\Documents\ChatGPT\Network Simulation`. All contributors and agents must work from this exact repository root. `A:\Network-Simulator` is a synchronized fallback only, not an editing location.
+
 ## 2026-11-15 — Codex
 
 - Added collaboration roles, conflict boundaries, and the staged roadmap.
@@ -37,4 +39,12 @@ Append a dated entry after each work session. Include owner, roadmap item, chang
   - Updated the on-canvas bitstream HUD label from "WIRE BITSTREAM" to `PAYLOAD BITS (FIRST 5 BYTES)` to clearly indicate it represents the initial payload slice rather than full wire serialization.
   - Standardized the layer-view wire label to consistent link framing (`Ethernet Frame`) rather than mislabeling links as "IPv4 Datagram" (which is accurately represented inside the packet's encapsulation capsule).
   - Re-verified with clean `npm run build` and `npm run lint`.
+
+## 2026-12-15 — Codex workspace consolidation
+
+- Promoted `C:\Users\Anvitha\Documents\ChatGPT\Network Simulation` to the canonical Git checkout and synchronized it with GitHub `main`.
+- Marked `A:\Network-Simulator` as a synchronized fallback so future contributors do not split work between drives.
+- Preserved the A: drive's pre-consolidation work on branch `backup/a-drive-before-canonical-sync-20261215` and in a named Git stash.
+- The two earlier nested C: checkouts were moved into a dated sibling archive rather than deleted.
+- Future work, verification, commits, and pushes must start from the canonical C: path above.
 
