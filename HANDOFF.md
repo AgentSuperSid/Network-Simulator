@@ -48,3 +48,16 @@ Append a dated entry after each work session. Include owner, roadmap item, chang
 - The two earlier nested C: checkouts were moved into a dated sibling archive rather than deleted.
 - Future work, verification, commits, and pushes must start from the canonical C: path above.
 
+## 2026-12-15 — Antigravity (OSI layer color & state visualization port)
+
+- **Changed files:**
+  - `src/PacketInspector.jsx`: Ported the dynamic 7-layer OSI strip (`OSI_LAYERS`, `getLayerStates(phase)`), nested `.packet-nesting` wrapper headers with layer tags (`L2 · Data Link`, `L3 · Network`, `L4 · Transport`, `L7 · Application`) and phase-based status badges (`+ Added`, `↻ Updated (TTL −1)`, `● Transmitting`, `✕ Opened`, `✓ Delivered`), and `.field-group-head` layer tags from `A:\Network-Simulator`'s `stash@{0}`.
+  - `src/lab.css`: Added `.osi-strip`, `.osi-pill`, `.wrapper-head`, `.layer-tag`, `.layer-badge`, `.absent-*`, and `.field-group-head` styles replacing the static `.osi-model` block.
+  - `HANDOFF.md`: Recorded ported changes and verification.
+- **Verification:**
+  - `npm run build`: Passed (`dist/assets/index-DWJ5z997.css`, `dist/assets/index-PVg_vU_8.js`, 0 errors).
+  - `npm run lint`: Passed (`eslint .`, 0 errors/warnings).
+  - `node --test src/integrity.test.js src/packets.test.js`: 15/15 tests passed.
+- **Assumptions:**
+  - `L6 Presentation` and `L5 Session` remain explicitly marked as unmodeled (`—`) in this educational simulation, while `L7`, `L4`, `L3`, `L2`, and `L1` dynamically reflect the current `sim.phase`.
+
