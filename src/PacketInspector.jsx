@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import { checks, payload, read16 } from './packets.js';
 
+const osiLayers = [
+  { number: 7, name: 'Application', detail: 'Message' },
+  { number: 6, name: 'Presentation', detail: 'Data format' },
+  { number: 5, name: 'Session', detail: 'Conversation' },
+  { number: 4, name: 'Transport', detail: 'TCP / UDP' },
+  { number: 3, name: 'Network', detail: 'IP address' },
+  { number: 2, name: 'Data Link', detail: 'Ethernet frame' },
+  { number: 1, name: 'Physical', detail: 'Bits and signals' },
+];
+
 const field = (name, start, length, format = 'number') => ({ name, start, length, format });
 function value(frame, f) {
   const b = frame.slice(f.start / 8, (f.start + f.length) / 8);
@@ -37,7 +47,15 @@ export default function PacketInspector({ sim, onFlip }) {
   return <section className="packet-lab">
     <div className="structure-title"><div><span className="eyebrow">SERIALIZED PACKET / {phase.replaceAll('-', ' ').toUpperCase()}</span><h2>Inside the frame</h2></div><span>{sim.frame.length} frame bytes</span></div>
     <p className="stage-message" aria-live="polite">{sim.events[0]}</p>
-    <div className="packet-nesting"><div className={ethernet ? 'wrapper ether' : 'wrapper absent'}><b>Ethernet {ethernet ? '14 B header + padding + 4 B FCS' : 'not present at this stage'}</b><div className={ip ? 'wrapper ipv4' : 'wrapper absent'}><b>IPv4 {ip ? '20 B header' : 'not present'}</b><div className={transport ? 'wrapper transport' : 'wrapper absent'}><b>{sim.protocol} {transport ? `${transportBytes} B header` : 'not present'}</b><div className="wrapper application">Application · {sim.data.length} B</div></div></div></div></div>
+    <div className="osi-model">
+      <div className="osi-heading"><div><span className="eyebrow">THE OSI MODEL</span><h3>7 simple layers</h3></div><span>Sender: 7 ↓ 1</span></div>
+      <ol className="osi-stack" aria-label="The seven layers of the OSI model">
+        {osiLayers.map(layer => <li className={`osi-layer osi-layer-${layer.number}`} key={layer.number}>
+          <span className="osi-number">{layer.number}</span><b>{layer.name}</b><small>{layer.number === 4 ? sim.protocol : layer.detail}</small>
+        </li>)}
+      </ol>
+      <p className="osi-path">This message becomes a <b>{sim.protocol} segment</b>, an <b>IP packet</b>, an <b>Ethernet frame</b>, then <b>bits</b>.</p>
+    </div>
     <div className="field-groups">{visible.map(g => <div className={'field-group ' + g.color} key={g.name}><h3>{g.name}</h3><div className="fields">{g.fields.map(f => <button key={f.name} className={chosen.name === f.name ? 'active-field' : ''} onClick={() => setSelected(f.name)}><b>{f.name}</b><span>{f.length} bits · {value(sim.frame, f)}</span></button>)}</div></div>)}</div>
     <div className="selected-field"><h3>{chosen.name}</h3><p>Frame bit offset {chosen.start} · {chosen.length} bits · Value: {value(sim.frame, chosen)}</p><p>{editable ? 'Click any bit below to corrupt this field. The transmitted checksums stay unchanged.' : 'Pause while the frame is travelling on a link to edit its bits.'}</p><div className="field-bits">{Array.from({ length: chosen.length }, (_, i) => { const offset = chosen.start + i; const bit = (sim.frame[offset >> 3] >> (7 - offset % 8)) & 1; const original = (sim.originalFrame[offset >> 3] >> (7 - offset % 8)) & 1; return <button key={offset} disabled={!editable} className={bit !== original ? 'changed-bit' : ''} onClick={() => onFlip(offset)} aria-label={`Flip ${chosen.name} bit ${i + 1}`}>{bit}</button>; })}</div></div>
     <div className="check-row">{Object.entries(valid).map(([name, good]) => <span className={good ? 'check-good' : 'check-bad'} key={name}>{name === 'ethernet' ? 'Ethernet FCS' : name === 'ip' ? 'IPv4 checksum' : 'Transport checksum'}: {good ? 'valid' : 'invalid'}</span>)}</div><p>Checks above inspect the full stored frame. Layers disappear from the view as the device unwraps it. Decoded payload: “{new TextDecoder().decode(new Uint8Array(payload(sim.frame)))}”</p>
