@@ -61,3 +61,11 @@ Append a dated entry after each work session. Include owner, roadmap item, chang
 - **Assumptions:**
   - `L6 Presentation` and `L5 Session` remain explicitly marked as unmodeled (`—`) in this educational simulation, while `L7`, `L4`, `L3`, `L2`, and `L1` dynamically reflect the current `sim.phase`.
 
+## 2026-12-15 — Codex (restore bit editing entry point)
+
+- Added `prepareBitEditing()` to the packet state machine so the UI can deterministically build a complete frame and pause it on the wire.
+- Added an **Edit bits** transmission control; choosing the **Bits** inspection level while idle also opens an immediately editable frame.
+- Preserved the rule that bits can only be changed while a frame is paused in transit.
+- Added a regression test covering the complete entry flow and a successful bit flip.
+- Verification: 16/16 Node tests passed; `npm run lint` and `npm run build` passed.
+

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checksum, makeFrame, checks, routeFrame, payload, initial, nextEvent, flipFrameBit, read16 } from './packets.js';
+import { checksum, makeFrame, checks, routeFrame, payload, initial, prepareBitEditing, nextEvent, flipFrameBit, read16 } from './packets.js';
 import { encodeMessage } from './integrity.js';
 const links = [true,true,true,true];
 test('IPv4 checksum agrees with a known header vector', () => {
@@ -60,4 +60,13 @@ test('corruption retry restores original bytes; UDP drops instead',()=>{
 });
 test('bit edits are restricted to paused frames in transit',()=>{
   const s=initial(); assert.equal(flipFrameBit(s,0),s);
+});
+test('bit editing mode prepares an editable frame on the wire',()=>{
+  const s=prepareBitEditing('UDP','Edit me');
+  assert.equal(s.status,'paused');
+  assert.equal(s.phase,'wire');
+  assert.equal(s.protocol,'UDP');
+  const changed=flipFrameBit(s,0);
+  assert.notDeepEqual(changed.frame,s.frame);
+  assert.equal(changed.dirty,true);
 });

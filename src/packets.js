@@ -58,6 +58,11 @@ export function initial(protocol = 'TCP', text = 'Hello') {
   const frame = makeFrame(data, protocol);
   return { status: 'idle', protocol, phase: 'application', frame, originalFrame: [...frame], data, hop: 0, progress: 0, attempt: 1, dirty: false, events: ['Ready. Start a transmission to build the packet layer by layer.'] };
 }
+export function prepareBitEditing(protocol = 'TCP', text = 'Hello') {
+  let state = { ...initial(protocol, text), status: 'paused' };
+  while (state.phase !== 'wire') state = nextEvent(state, [true, true, true, true]);
+  return event(state, 'Frame paused on the wire. Select any field, then click a bit to flip it.', { status: 'paused' });
+}
 export function nextEvent(s, links) {
   if (s.phase === 'application') return event(s, `Transport: added ${s.protocol === 'TCP' ? 20 : 8} header bytes and calculated the transport checksum.`, { phase: 'transport' });
   if (s.phase === 'transport') return event(s, 'Network: added 20 IPv4 header bytes, including TTL and header checksum.', { phase: 'ip' });
