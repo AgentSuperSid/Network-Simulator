@@ -69,3 +69,36 @@ Append a dated entry after each work session. Include owner, roadmap item, chang
 - Added a regression test covering the complete entry flow and a successful bit flip.
 - Verification: 16/16 Node tests passed; `npm run lint` and `npm run build` passed.
 
+## 2026-12-16 — Codex (IPv4 header preview)
+
+- Added a hover, focus, and tap preview in `src/PacketInspector.jsx` and `src/ipv4-preview.css`.
+- The diagram shares field offsets with the bit editor and displays the current frame bytes. The model continues to use a fixed 20-byte IPv4 header.
+
+## Layer lessons and redundant routing
+
+- `PacketInspector.jsx` and `LayerLesson.jsx` use the OSI strip as the lesson entry point and collapse packet fields into a disclosure.
+- `NetworkSimulator.jsx` and `packets.js` add a backup gateway, a live router table, and a separate TCP retry step for link loss. Route costs converge immediately on the fixed topology.
+- Added failover and timeout regression coverage in `packets.test.js`. Updated scope in `README.md`. ARP and HTTP are separate teaching examples.
+
+## Selectable destinations and subnet
+
+- Added a two-host subnet, destination picker, switch/hub toggle, and ARP request/reply pulses in `src/NetworkSimulator.jsx` and `src/packets.js`.
+- ARP is modeled per delivery without a persistent cache. The switch learns the destination port from the reply. Hub mode visualizes signal repetition, with no collisions or shared-link timing model.
+- Updated the bit editor controls in `src/PacketInspector.jsx` and layout in `src/ipv4-preview.css`. Bit changes remain simulated in-flight corruption.
+
+## Visible error detection and recovery
+
+- `LayerLesson.jsx` displays live Ethernet CRC comparison and transport checksum results. `PacketInspector.jsx` and `NetworkSimulator.jsx` let learners step the receiving check and timeout from the Data Link lesson.
+- `packets.js` preserves the rejected CRC comparison and uses a distinct timeout before one TCP retry. Updated the retry regression in `packets.test.js`.
+
+## Routed firewall and subnet failover
+
+- Updated `NetworkSimulator.jsx` and `packets.js` to put the server behind a routed firewall and allow subnet failover through the backup gateway. Routing uses fixed candidate paths and immediate link updates.
+- Added a Firewall/Proxy information toggle. The simulation continues to allow demonstration traffic and does not simulate proxy sessions or filtering policy.
+- Updated `README.md` and added coverage for Host B failover and the extra TTL decrements in `packets.test.js`.
+
+## LAN frame animation and routed LAN mode
+
+- `NetworkSimulator.jsx` uses identical packet markers on hub ports and reserves the yellow and green pulses for ARP. Device selection also exposes the firewall and gateway routing tables.
+- `packets.js` adds LAN Router mode with one fixed IPv4 network per host port and an additional TTL decrement. Transit neighbor MACs remain configured by the model. Host-facing ARP runs only on the selected interface. `packets.test.js` covers delivery for both routed hosts.
+

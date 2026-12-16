@@ -1,0 +1,65 @@
+.ipv4-preview {
+  margin: 12px 0;
+}
+
+.ipv4-preview-toggle {
+  padding: 8px 12px;
+  border: 1px solid #6bb9ea;
+  border-radius: 6px;
+  background: #132d40;
+  color: #d9efff;
+}
+
+.ipv4-preview-body {
+  display: none;
+  padding-top: 8px;
+}
+
+.ipv4-preview:hover .ipv4-preview-body,
+.ipv4-preview:focus-within .ipv4-preview-body,
+.ipv4-preview[data-pinned='true'] .ipv4-preview-body {
+  display: block;
+}
+
+.ipv4-preview-scroll {
+  overflow-x: auto;
+}
+
+.ipv4-diagram {
+  min-width: 680px;
+  display: grid;
+  grid-template-columns: repeat(32, minmax(0, 1fr));
+  gap: 1px;
+  padding: 1px;
+  background: #42647a;
+}
+
+.ipv4-cell {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 7px 4px;
+  background: #132d40;
+  text-align: center;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.ipv4-cell code {
+  color: #9fe7ff;
+}
+
+.field-editor-layout {
+  display: grid;
+  gap: 16px;
+}
+
+@media (min-width: 1100px) {
+  .field-editor-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.lab .canvas {
+  height: 370px;
+}

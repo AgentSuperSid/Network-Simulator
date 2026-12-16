@@ -8,7 +8,7 @@ Serialized formats: Ethernet II (including padding and FCS), IPv4 with a 20-byte
 
 Switch forwarding preserves the frame. Routers remove link framing, decrement TTL, recalculate the IPv4 checksum, and add new link addresses/FCS while preserving transport bytes. The destination removes link, IP, and transport headers in separate visible steps. The complete frame is retained for inspection even when some layers are not present in the current stage.
 
-Scope: fixed topology, route, addresses and demonstration port 9000. TCP assumes an established connection; its timeout/retry is condensed into one event. No handshake, ARP, DNS, TLS, fragmentation, ICMP error response, malware, or physical signalling is modeled. These are plain demonstration application bytes, not an HTTP or DNS request. No real network traffic is sent. Checksums do not authenticate data.
+Scope: fixed topology, addresses and demonstration port 9000. Click the Router to see its live next-hop table. It uses a simplified distance-vector calculation with immediate updates and two fixed gateway branches. TCP assumes an established connection and models one retry. Link loss can show a separate timeout step. The layer lessons include separate illustrative ARP and HTTP examples. The transmitted demonstration message remains plain application bytes. No real network traffic is sent. Handshakes, DNS, TLS, fragmentation, ICMP responses and physical signaling are outside this model.
 
 Format references: [IPv4 RFC 791](https://www.rfc-editor.org/rfc/rfc791), [UDP RFC 768](https://www.rfc-editor.org/rfc/rfc768), [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293).
 
@@ -37,5 +37,9 @@ If you are developing a production application, we recommend using TypeScript wi
 - Some folders are not uploaded in GitHub.
 
 Run corruption and UTF-8 boundary tests with: node --test src/integrity.test.js src/packets.test.js
+
+Choose Host A or Host B to explore the 172.16.0.0/24 subnet. This branch models an ARP broadcast and reply for each delivery, without a persistent ARP cache. Switch mode uses the port learned from the reply. Hub mode repeats the data signal on all connected host ports. HTTP examples remain separate from the simulated conversation.
+
+Both gateways connect to a routed firewall, and the server is an endpoint behind it. If the direct subnet link is down, the main router can select the backup gateway and the firewall can forward toward Subnet Router. The route table models immediate updates over these fixed paths. The firewall allows all lab traffic and the Proxy selector provides explanations only.
 
 

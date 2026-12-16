@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { checks, payload, read16 } from './packets.js';
+import './ipv4-preview.css';
+import LayerLesson from './LayerLesson.jsx';
 
 const OSI_LAYERS = [
   { id: 'application', num: 'L7', name: 'Application', color: 'application', modeled: true },
@@ -13,7 +15,7 @@ const OSI_LAYERS = [
 
 function getLayerStates(phase) {
   const ethernet = ['ethernet', 'wire'].includes(phase);
-  const ip = ethernet || ['ip', 'route-ip', 'route-frame', 'receive-ip'].includes(phase);
+  const ip = ethernet || ['ip', 'route-ip', 'route-frame', 'receive-ip', 'arp-request', 'arp-reply'].includes(phase);
   const transport = ip || ['transport', 'receive-transport'].includes(phase);
   const physical = phase === 'wire';
 
@@ -68,15 +70,67 @@ function value(frame, f) {
   for (let i = f.start; i < f.start + f.length; i++) n = n * 2 + ((frame[i >> 3] >> (7 - i % 8)) & 1);
   return String(n);
 }
-export default function PacketInspector({ sim, onFlip }) {
+
+const ipv4Fields = [
+  ['Version', 4, 'IP format version'],
+  ['IHL', 4, 'Header length in 32-bit words'],
+  ['DSCP', 6, 'Traffic handling class'],
+  ['ECN', 2, 'Congestion notification'],
+  ['Total length', 16, 'Header plus payload in bytes'],
+  ['Identification', 16, 'Groups fragments of one datagram'],
+  ['Flags', 3, 'Fragmentation controls'],
+  ['Fragment offset', 13, 'Fragment position in 8-byte units'],
+  ['TTL', 8, 'Remaining hop limit'],
+  ['Protocol', 8, 'Payload protocol (6 TCP, 17 UDP)'],
+  ['IPv4 checksum', 16, 'Detects header errors', 'hex'],
+  ['Source IP', 32, 'Sender address', 'ip'],
+  ['Destination IP', 32, 'Receiver address', 'ip'],
+].reduce((fields, [name, length, meaning, format]) => {
+  const previous = fields.at(-1);
+  const start = previous ? previous.start + previous.length : 14 * 8;
+  fields.push({ ...field(name, start, length, format), meaning });
+  return fields;
+}, []);
+
+function IPv4Preview({ frame }) {
+  const [pinned, setPinned] = useState(false);
+
+  return (
+    <div className="ipv4-preview" data-pinned={pinned}>
+      <button type="button" className="ipv4-preview-toggle" aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
+        IPv4 header diagram
+      </button>
+      <div className="ipv4-preview-body">
+        <div className="ipv4-preview-scroll">
+          <div className="ipv4-diagram">
+            {ipv4Fields.map(f => (
+              <div className="ipv4-cell" key={f.name} style={{ gridColumn: `span ${f.length}` }}>
+                <strong>{f.name}</strong>
+                <small>{f.length} bits · {value(frame, f)}</small>
+                <code>{Array.from({ length: f.length }, (_, index) => {
+                  const offset = f.start + index;
+                  return (frame[offset >> 3] >> (7 - offset % 8)) & 1;
+                }).join('').replace(/(.{8})(?=.)/g, '$1 ')}</code>
+                <small>{f.meaning}</small>
+              </div>
+            ))}
+          </div>
+        </div>
+        <p>Each row is 32 bits. This model uses a fixed 20-byte header without options or padding.</p>
+      </div>
+    </div>
+  );
+}
+export default function PacketInspector({ sim, onFlip, onEditBits, onStep }) {
   const [selected, setSelected] = useState('Destination MAC');
+  const [lesson, setLesson] = useState(null);
   const tcp = sim.protocol === 'TCP';
   const transportBytes = tcp ? 20 : 8;
   const dataStart = 34 + transportBytes;
   const dataEnd = 14 + read16(sim.originalFrame, 16);
   const groups = [
     { name: 'Ethernet II', osi: 'L2 · Data Link', color: 'ether', fields: [field('Destination MAC',0,48,'mac'),field('Source MAC',48,48,'mac'),field('EtherType',96,16,'hex')] },
-    { name: 'IPv4', osi: 'L3 · Network', color: 'ipv4', fields: [field('Version',112,4),field('IHL (32-bit words)',116,4),field('DSCP',120,6),field('ECN',126,2),field('Total length',128,16),field('Identification',144,16),field('Flags',160,3),field('Fragment offset',163,13),field('TTL',176,8),field('Protocol',184,8),field('IPv4 checksum',192,16,'hex'),field('Source IP',208,32,'ip'),field('Destination IP',240,32,'ip')] },
+    { name: 'IPv4', osi: 'L3 · Network', color: 'ipv4', fields: ipv4Fields },
     { name: tcp ? 'TCP segment' : 'UDP datagram', osi: 'L4 · Transport', color: 'transport', fields: [field('Source port',272,16),field('Destination port',288,16),...(tcp ? [field('Sequence number',304,32),field('Acknowledgment number',336,32),field('Data offset',368,4),field('Reserved',372,4),field('TCP flags',376,8),field('Window',384,16),field('Transport checksum',400,16,'hex'),field('Urgent pointer',416,16)] : [field('UDP length',304,16),field('Transport checksum',320,16,'hex')])] },
     { name: 'Application data', osi: 'L7 · Application', color: 'application', fields: [field('Message',dataStart * 8,(dataEnd - dataStart) * 8,'text')] },
     { name: 'Ethernet trailer', osi: 'L2 · Data Link', color: 'ether', fields: [...(sim.frame.length - 4 > dataEnd ? [field('Padding',dataEnd * 8,(sim.frame.length - 4 - dataEnd) * 8,'hex')] : []),field('Frame check sequence', (sim.frame.length - 4) * 8,32,'hex')] },
@@ -91,36 +145,31 @@ export default function PacketInspector({ sim, onFlip }) {
   const chosen = all.find(f => f.name === selected) || all[0];
   const valid = checks(sim.frame);
   const editable = sim.status === 'paused' && sim.phase === 'wire';
-  const wrapperClass = (color, state) => `wrapper ${state.present ? color : `absent absent-${color}`} is-${state.status}`;
   return <section className="packet-lab">
     <div className="structure-title"><div><span className="eyebrow">SERIALIZED PACKET / {phase.replaceAll('-', ' ').toUpperCase()}</span><h2>Inside the frame</h2></div><span>{sim.frame.length} frame bytes</span></div>
     <p className="stage-message" aria-live="polite">{sim.events[0]}</p>
     <div className="osi-strip" aria-label="OSI model layer mapping">
       {OSI_LAYERS.map(layer => {
         const st = layer.modeled ? layerStates[layer.id] : { status: 'unmodeled', badge: '—' };
-        return <div key={layer.id} className={`osi-pill ${layer.color} is-${st.status}`} title={layer.modeled ? `${layer.num} ${layer.name}: ${st.badge}` : `${layer.num} ${layer.name}: not modeled in this lab`}>
+        return <button type="button" key={layer.id} aria-expanded={lesson === layer.id} onClick={() => setLesson(lesson === layer.id ? null : layer.id)} className={`osi-pill ${layer.color} is-${st.status}`} title={layer.modeled ? `${layer.num} ${layer.name}: ${st.badge}` : `${layer.num} ${layer.name}: not modeled in this lab`}>
           <span className="osi-num">{layer.num}</span>
           <strong>{layer.name}</strong>
           <small>{st.badge}</small>
-        </div>;
+        </button>;
       })}
     </div>
-    <div className="packet-nesting">
-      <div className={wrapperClass('ether', layerStates.ethernet)}>
-        <div className="wrapper-head"><span className="layer-tag ether">L2 · Data Link</span><b>Ethernet {ethernet ? '14 B header + padding + 4 B FCS' : 'opened / not present'}</b><span className={`layer-badge is-${layerStates.ethernet.status}`}>{layerStates.ethernet.badge}</span></div>
-        <div className={wrapperClass('ipv4', layerStates.ip)}>
-          <div className="wrapper-head"><span className="layer-tag ipv4">L3 · Network</span><b>IPv4 {ip ? '20 B header' : 'opened / not present'}</b><span className={`layer-badge is-${layerStates.ip.status}`}>{layerStates.ip.badge}</span></div>
-          <div className={wrapperClass('transport', layerStates.transport)}>
-            <div className="wrapper-head"><span className="layer-tag transport">L4 · Transport</span><b>{sim.protocol} {transport ? `${transportBytes} B header` : 'opened / not present'}</b><span className={`layer-badge is-${layerStates.transport.status}`}>{layerStates.transport.badge}</span></div>
-            <div className={wrapperClass('application', layerStates.application)}>
-              <div className="wrapper-head"><span className="layer-tag application">L7 · Application</span><b>Application · {sim.data.length} B</b><span className={`layer-badge is-${layerStates.application.status}`}>{layerStates.application.badge}</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    {lesson && <div className="card"><LayerLesson key={lesson} layer={lesson} sim={sim} onStep={onStep} /></div>}
+    <details open={sim.status === 'paused' && phase === 'wire' ? true : undefined}>
+      <summary>Packet fields and bits</summary>
+      {ip && <IPv4Preview frame={sim.frame} />}
+      <div className="field-editor-layout">
     <div className="field-groups">{visible.map(g => <div className={'field-group ' + g.color} key={g.name}><div className="field-group-head"><h3>{g.name}</h3><span className={`layer-tag ${g.color}`}>{g.osi}</span></div><div className="fields">{g.fields.map(f => <button key={f.name} className={chosen.name === f.name ? 'active-field' : ''} onClick={() => setSelected(f.name)}><b>{f.name}</b><span>{f.length} bits · {value(sim.frame, f)}</span></button>)}</div></div>)}</div>
-    <div className="selected-field"><h3>{chosen.name}</h3><p>Frame bit offset {chosen.start} · {chosen.length} bits · Value: {value(sim.frame, chosen)}</p><p>{editable ? 'Click any bit below to corrupt this field. The transmitted checksums stay unchanged.' : 'Pause while the frame is travelling on a link to edit its bits.'}</p><div className="field-bits">{Array.from({ length: chosen.length }, (_, i) => { const offset = chosen.start + i; const bit = (sim.frame[offset >> 3] >> (7 - offset % 8)) & 1; const original = (sim.originalFrame[offset >> 3] >> (7 - offset % 8)) & 1; return <button key={offset} disabled={!editable} className={bit !== original ? 'changed-bit' : ''} onClick={() => onFlip(offset)} aria-label={`Flip ${chosen.name} bit ${i + 1}`}>{bit}</button>; })}</div></div>
+    <div className="selected-field"><h3>{chosen.name}</h3>
+      {!editable && (phase === 'wire' || ['idle', 'delivered', 'dropped'].includes(sim.status)) && (
+        <div className="controls"><button type="button" onClick={onEditBits}>{sim.status === 'playing' ? 'Pause and edit bits' : 'Start bit editing'}</button></div>
+      )}<p>Frame bit offset {chosen.start} · {chosen.length} bits · Value: {value(sim.frame, chosen)}</p><p>{editable ? 'Click any bit below to corrupt this field. The transmitted checksums stay unchanged.' : 'Bits unlock when the frame is paused on a link. If you started paused, step to the wire stage.'}</p><div className="field-bits">{Array.from({ length: chosen.length }, (_, i) => { const offset = chosen.start + i; const bit = (sim.frame[offset >> 3] >> (7 - offset % 8)) & 1; const original = (sim.originalFrame[offset >> 3] >> (7 - offset % 8)) & 1; return <button key={offset} disabled={!editable} className={bit !== original ? 'changed-bit' : ''} onClick={() => onFlip(offset)} aria-label={`Flip ${chosen.name} bit ${i + 1}`}>{bit}</button>; })}</div></div>
+      </div>
     <div className="check-row">{Object.entries(valid).map(([name, good]) => <span className={good ? 'check-good' : 'check-bad'} key={name}>{name === 'ethernet' ? 'Ethernet FCS' : name === 'ip' ? 'IPv4 checksum' : 'Transport checksum'}: {good ? 'valid' : 'invalid'}</span>)}</div><p>Checks above inspect the full stored frame. Layers disappear from the view as the device unwraps it. Decoded payload: “{new TextDecoder().decode(new Uint8Array(payload(sim.frame)))}”</p>
+    </details>
   </section>;
 }
