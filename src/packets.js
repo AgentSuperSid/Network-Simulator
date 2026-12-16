@@ -1,4 +1,5 @@
 import { crc32, encodeMessage } from './integrity.js';
+import { fragmentForMtu, reassembleFragments } from './fragmentation.js';
 export const read16 = (b, i) => (b[i] << 8) | b[i + 1];
 const write16 = (b, i, n) => { b[i] = (n >>> 8) & 255; b[i + 1] = n & 255; };
 export function checksum(b) {
@@ -32,6 +33,7 @@ export function deviceRoutes(device, links, lanMode) {
       { prefix: '10.0.0.0/24', next: 'Firewall', up: links[3] && links[9] },
     ],
     backup: [
+      { prefix: 'Upstream link', next: 'Main Router', up: links[4], directLink: true },
       { prefix: subnet, next: 'Firewall', up: links[5] && links[3] && links[6] },
       { prefix: '10.0.0.0/24', next: 'Firewall', up: links[5] && links[9] },
     ],
@@ -79,7 +81,7 @@ export function framePacket(ip, hop = 0, alternate = false, subnetHost = 0, towa
   const crc = crc32(body);
   return [...body, crc & 255, (crc >>> 8) & 255, (crc >>> 16) & 255, crc >>> 24];
 }
-export function makeFrame(data, protocol = 'TCP', destination = 0, lanMode = 'switch') {
+export function makeFrame(data, protocol = 'TCP', destination = 0, lanMode = 'switch', allowFragments = false) {
   const tcp = protocol === 'TCP';
   const transport = Array(tcp ? 20 : 8).fill(0);
   write16(transport, 0, 49152); write16(transport, 2, 9000);
@@ -87,6 +89,7 @@ export function makeFrame(data, protocol = 'TCP', destination = 0, lanMode = 'sw
   else write16(transport, 4, transport.length + data.length);
   transport.push(...data);
   const ip = [0x45,0,0,0,0x12,0x34,0x40,0,64,tcp ? 6 : 17,0,0,192,168,1,10,...destinationInfo(destination, lanMode).ip];
+  if (allowFragments) ip[6] = 0;
   write16(ip, 2, 20 + transport.length);
   let transportCheck = checksum([...pseudo(ip, transport.length), ...transport]);
   if (!tcp && transportCheck === 0) transportCheck = 65535;
@@ -127,13 +130,13 @@ export function payload(frame) {
 }
 const names = ['Laptop', 'Switch', 'Router', 'Gateway', 'Server'];
 const event = (s, text, update = {}) => ({ ...s, ...update, progress: 0, events: [text, ...s.events].slice(0, 30) });
-export function initial(protocol = 'TCP', text = 'Hello', destination = 0, lanMode = 'switch') {
+export function initial(protocol = 'TCP', text = 'Hello', destination = 0, lanMode = 'switch', serverMtu = 1500) {
   const data = encodeMessage(text);
-  const frame = makeFrame(data, protocol, destination, lanMode);
-  return { status: 'idle', protocol, destination, lanMode, phase: 'application', frame, originalFrame: [...frame], data, hop: 0, progress: 0, attempt: 1, dirty: false, events: ['Ready. Start a transmission to build the packet layer by layer.'] };
+  const frame = makeFrame(data, protocol, destination, lanMode, destination === 0 && serverMtu < 1500);
+  return { status: 'idle', protocol, destination, lanMode, serverMtu, phase: 'application', frame, originalFrame: [...frame], data, hop: 0, progress: 0, attempt: 1, dirty: false, events: ['Ready. Start a transmission to build the packet layer by layer.'] };
 }
-export function prepareBitEditing(protocol = 'TCP', text = 'Hello', destination = 0, lanMode = 'switch') {
-  let state = { ...initial(protocol, text, destination, lanMode), status: 'paused' };
+export function prepareBitEditing(protocol = 'TCP', text = 'Hello', destination = 0, lanMode = 'switch', serverMtu = 1500) {
+  let state = { ...initial(protocol, text, destination, lanMode, serverMtu), status: 'paused' };
   while (state.phase !== 'wire') state = nextEvent(state, [true, true, true, true]);
   return event(state, 'Frame paused on the wire. Select any field, then click a bit to flip it.', { status: 'paused' });
 }
@@ -149,7 +152,7 @@ export function nextEvent(s, links) {
     return event(s, `${router}: used the ARP reply, decremented TTL and built a new Ethernet frame.`, { frame, originalFrame: [...frame], phase: 'route-frame' });
   }
   if (s.phase === 'retry-wait') {
-    const retry = initial(s.protocol, new TextDecoder().decode(new Uint8Array(s.data)), s.destination, s.lanMode);
+    const retry = initial(s.protocol, new TextDecoder().decode(new Uint8Array(s.data)), s.destination, s.lanMode, s.serverMtu);
     return event(s, 'TCP timeout: no acknowledgment arrived. The sender retransmits.', { ...retry, events: s.events, status: s.status, attempt: 2, alternate: false });
   }
   if (s.phase === 'application') return event(s, `Transport: added ${s.protocol === 'TCP' ? 20 : 8} header bytes and calculated the transport checksum.`, { phase: 'transport' });
@@ -169,11 +172,35 @@ export function nextEvent(s, links) {
       : s.hop === 3 ? (s.destination && !s.alternate ? 'LAN Router' : 'Firewall') : s.destination ? 'Subnet Router' : 'Server';
     return event(s, `Forwarding via ${nextHop}: decreased TTL and updated the IPv4 checksum.`, { frame, originalFrame: [...frame], phase: 'route-frame', alternate: choice.alternate });
   }
-  if (s.phase === 'route-frame') return event(s, 'Forwarder added outgoing Ethernet addresses and a new FCS.', { phase: 'wire' });
+  if (s.phase === 'route-frame') {
+    if (s.hop === 5 && !s.destination && read16(s.frame, 16) > s.serverMtu) {
+      if (s.frame[20] & 0x40) return loseFrame(s, 'Firewall: packet exceeds the MTU and Don’t Fragment is set.');
+      const fragments = fragmentForMtu(s.frame, s.serverMtu);
+      return event(s, `Firewall: packet exceeds the ${s.serverMtu}-byte MTU. Sending ${fragments.length} IPv4 fragments.`, {
+        phase: 'wire', fragments, fragmentIndex: 0,
+      });
+    }
+    return event(s, 'Forwarder added outgoing Ethernet addresses and a new FCS.', { phase: 'wire' });
+  }
+  if (s.phase === 'reassemble') {
+    const ip = [...s.frame.slice(14, 34), ...reassembleFragments(s.fragments)];
+    const frame = framePacket(ip, 5);
+    if (!checks(frame).transport) return loseFrame(s, 'Server: transport checksum failed after IPv4 reassembly.');
+    return event(s, 'Server: IPv4 reassembled the original payload and passed it to transport.', {
+      frame, originalFrame: [...frame], phase: 'receive-transport',
+    });
+  }
   if (s.phase === 'receive-ip') return event(s, `${target.name}: validated IPv4 and removed its 20-byte header.`, { phase: 'receive-transport' });
   if (s.phase === 'receive-transport') return event(s, `${target.name}: validated the transport checksum and removed its header.`, { phase: 'receive-data' });
   if (s.phase === 'receive-data') return event(s, 'Application received the decoded message.', { phase: 'delivered', status: 'delivered' });
   if (!links[currentLink(s)]) return loseFrame(s, 'Link disconnected: frame lost. TTL did not change.');
+  if (s.fragments && s.phase === 'wire') {
+    const fragmentIndex = s.fragmentIndex + 1;
+    return event(s, `Server received fragment ${fragmentIndex} of ${s.fragments.length}.`, {
+      fragmentIndex,
+      phase: fragmentIndex === s.fragments.length ? 'reassemble' : 'wire',
+    });
+  }
   const valid = checks(s.frame);
   if (!valid.ethernet) {
     return loseFrame({ ...s, rejectedFcs: inspectChecks(s.frame) }, 'Bad Ethernet FCS: receiver discarded frame.');
@@ -219,7 +246,7 @@ export function advance(s, links) {
   return nextEvent(s, links);
 }
 export function flipFrameBit(s, offset) {
-  if (s.status !== 'paused' || s.phase !== 'wire') return s;
+  if (s.status !== 'paused' || s.phase !== 'wire' || s.fragments) return s;
   const frame = [...s.frame]; frame[Math.floor(offset / 8)] ^= 1 << (7 - offset % 8);
   return { ...s, frame, dirty: !checks(frame).ethernet, events: [`Flipped frame bit ${offset}. Checksums were intentionally left unchanged.`, ...s.events].slice(0, 30) };
 }

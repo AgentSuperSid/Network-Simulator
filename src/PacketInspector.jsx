@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { checks, payload, read16 } from './packets.js';
 import './ipv4-preview.css';
 import LayerLesson from './LayerLesson.jsx';
+import FragmentationLesson from './FragmentationLesson.jsx';
 
 const OSI_LAYERS = [
   { id: 'application', num: 'L7', name: 'Application', color: 'application', modeled: true },
@@ -144,7 +145,7 @@ export default function PacketInspector({ sim, onFlip, onEditBits, onStep }) {
   const all = visible.flatMap(g => g.fields);
   const chosen = all.find(f => f.name === selected) || all[0];
   const valid = checks(sim.frame);
-  const editable = sim.status === 'paused' && sim.phase === 'wire';
+  const editable = sim.status === 'paused' && sim.phase === 'wire' && !sim.fragments;
   return <section className="packet-lab">
     <div className="structure-title"><div><span className="eyebrow">SERIALIZED PACKET / {phase.replaceAll('-', ' ').toUpperCase()}</span><h2>Inside the frame</h2></div><span>{sim.frame.length} frame bytes</span></div>
     <p className="stage-message" aria-live="polite">{sim.events[0]}</p>
@@ -165,7 +166,10 @@ export default function PacketInspector({ sim, onFlip, onEditBits, onStep }) {
       <div className="field-editor-layout">
     <div className="field-groups">{visible.map(g => <div className={'field-group ' + g.color} key={g.name}><div className="field-group-head"><h3>{g.name}</h3><span className={`layer-tag ${g.color}`}>{g.osi}</span></div><div className="fields">{g.fields.map(f => <button key={f.name} className={chosen.name === f.name ? 'active-field' : ''} onClick={() => setSelected(f.name)}><b>{f.name}</b><span>{f.length} bits · {value(sim.frame, f)}</span></button>)}</div></div>)}</div>
     <div className="selected-field"><h3>{chosen.name}</h3>
-      {!editable && (phase === 'wire' || ['idle', 'delivered', 'dropped'].includes(sim.status)) && (
+      {(chosen.name === 'Fragment offset' || chosen.name === 'Flags') && (
+        <FragmentationLesson key={sim.originalFrame.join(',')} frame={sim.originalFrame} />
+      )}
+      {!editable && ((phase === 'wire' && !sim.fragments) || ['idle', 'delivered', 'dropped'].includes(sim.status)) && (
         <div className="controls"><button type="button" onClick={onEditBits}>{sim.status === 'playing' ? 'Pause and edit bits' : 'Start bit editing'}</button></div>
       )}<p>Frame bit offset {chosen.start} · {chosen.length} bits · Value: {value(sim.frame, chosen)}</p><p>{editable ? 'Click any bit below to corrupt this field. The transmitted checksums stay unchanged.' : 'Bits unlock when the frame is paused on a link. If you started paused, step to the wire stage.'}</p><div className="field-bits">{Array.from({ length: chosen.length }, (_, i) => { const offset = chosen.start + i; const bit = (sim.frame[offset >> 3] >> (7 - offset % 8)) & 1; const original = (sim.originalFrame[offset >> 3] >> (7 - offset % 8)) & 1; return <button key={offset} disabled={!editable} className={bit !== original ? 'changed-bit' : ''} onClick={() => onFlip(offset)} aria-label={`Flip ${chosen.name} bit ${i + 1}`}>{bit}</button>; })}</div></div>
       </div>

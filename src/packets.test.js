@@ -3,6 +3,55 @@ import assert from 'node:assert/strict';
 import { checksum, makeFrame, checks, routeFrame, payload, initial, prepareBitEditing, nextEvent, flipFrameBit, read16 } from './packets.js';
 import { encodeMessage } from './integrity.js';
 import { connectedLinks, currentLink, routeChoices, deviceRoutes } from './packets.js';
+import { fragmentDatagram, maxFragments, reassembleFragments } from './fragmentation.js';
+
+test('server link MTU fragments at the firewall and reassembles at the server', () => {
+  let state = { ...initial('TCP', 'Hello', 0, 'switch', 28), status: 'playing' };
+  const topology = connectedLinks();
+  const onWire = [];
+  for (let step = 0; step < 40 && state.status === 'playing'; step++) {
+    if (state.phase === 'wire' && state.fragments) {
+      assert.equal(currentLink(state), 9);
+      const piece = state.fragments[state.fragmentIndex];
+      assert.ok(piece.length <= 28);
+      assert.equal(checksum(piece.header), 0);
+      onWire.push(piece.offset);
+    }
+    state = nextEvent(state, topology);
+  }
+  assert.deepEqual(onWire, [0, 1, 2, 3]);
+  assert.equal(state.status, 'delivered');
+  assert.equal(state.fragmentIndex, 4);
+  assert.deepEqual(payload(state.frame), encodeMessage('Hello'));
+  assert.deepEqual(checks(state.frame), { ethernet: true, ip: true, transport: true });
+});
+
+test('IPv4 fragmentation aligns offsets and reconstructs the transport bytes', () => {
+  for (const protocol of ['TCP', 'UDP']) {
+    const { frame } = initial(protocol, 'A message to fragment');
+    const original = frame.slice(34, 14 + read16(frame, 16));
+    for (let count = 2; count <= maxFragments(frame); count++) {
+      const fragments = fragmentDatagram(frame, count);
+      for (const [index, fragment] of fragments.entries()) {
+        assert.equal(checksum(fragment.header), 0);
+        assert.equal(Boolean(fragment.header[6] & 0x40), false);
+        assert.equal(fragment.more, index < count - 1);
+        if (fragment.more) assert.equal(fragment.bytes.length % 8, 0);
+      }
+      assert.deepEqual(reassembleFragments(fragments.reverse()), original);
+    }
+  }
+});
+
+test('backup gateway keeps its server route when the upstream link goes down', () => {
+  const topology = connectedLinks();
+  const upstream = () => deviceRoutes('backup', topology).find(route => route.directLink);
+  assert.equal(upstream().up, true);
+  topology[4] = false;
+  assert.equal(upstream().up, false);
+  const server = deviceRoutes('backup', topology).find(route => route.prefix === '10.0.0.0/24');
+  assert.equal(server.up, true);
+});
 
 test('LAN router uses separate host networks and adds a forwarding hop', () => {
   for (const destination of [1, 2]) {

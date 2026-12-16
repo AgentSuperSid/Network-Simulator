@@ -102,3 +102,18 @@ Append a dated entry after each work session. Include owner, roadmap item, chang
 - `NetworkSimulator.jsx` uses identical packet markers on hub ports and reserves the yellow and green pulses for ARP. Device selection also exposes the firewall and gateway routing tables.
 - `packets.js` adds LAN Router mode with one fixed IPv4 network per host port and an additional TTL decrement. Transit neighbor MACs remain configured by the model. Host-facing ARP runs only on the selected interface. `packets.test.js` covers delivery for both routed hosts.
 
+## Backup gateway upstream link status
+
+- `packets.js` and `NetworkSimulator.jsx` display the direct link back to the main Router separately from downstream route availability. `packets.test.js` verifies that disconnecting this link leaves the server route available from the gateway.
+
+## IPv4 fragmentation exercise
+
+- `PacketInspector.jsx` opens an exercise from Flags or Fragment offset. `FragmentationLesson.jsx` steps through fragment arrival in the inspector.
+- `fragmentation.js` splits the original IPv4 payload, clears DF and calculates fragment headers. The exercise leaves topology transmission on the existing unfragmented path.
+
+## Link MTU and fragment transit
+
+- `NetworkSimulator.jsx` adds a Firewall → Server MTU selector and numbered fragment markers. `packets.js` and `fragmentation.js` split at that hop and pass the reassembled payload to transport at the server.
+- Lab MTUs can be deliberately small. A selected lab MTU clears DF for new server packets. Fragments travel in order, and the inspector retains the full datagram as its reference during fragment transit.
+- `PacketInspector.jsx` keeps simulated bit editing on whole frames. `packets.test.js` covers the MTU split and delivery path.
+
