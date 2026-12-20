@@ -117,3 +117,13 @@ Append a dated entry after each work session. Include owner, roadmap item, chang
 - Lab MTUs can be deliberately small. A selected lab MTU clears DF for new server packets. Fragments travel in order, and the inspector retains the full datagram as its reference during fragment transit.
 - `PacketInspector.jsx` keeps simulated bit editing on whole frames. `packets.test.js` covers the MTU split and delivery path.
 
+## Multipath fragmentation
+
+- `NetworkSimulator.jsx` and `ipv4-preview.css` enlarge the map and show concurrent fragment markers. `packets.js` and `fragmentation.js` add a direct path and a relay with a smaller outgoing MTU. Only the server reassembles the datagram. The lab assigns fragments to available paths in turn to make out-of-order delivery visible.
+- `AGENTS.md` records the user's preference for grounding their ideas in real networking and teaching through resettable experiments.
+
+## Fragment arrival and header inspection
+
+- `packets.js` records the arrival round of each fragment. `FragmentDelivery.jsx` shows arrival order, occupied and missing byte ranges, and the selected fragment's IPv4 fields and bits.
+- `NetworkSimulator.jsx` and `ipv4-preview.css` make fragment markers selectable. Map clicks pause the run for inspection. Pieces arriving in one simulation step share an arrival round.
+

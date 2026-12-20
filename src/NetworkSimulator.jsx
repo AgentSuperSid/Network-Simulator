@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import './lab.css';
-import { initial, prepareBitEditing, advance, nextEvent, flipFrameBit, connectedLinks, currentLink, labLinks, routeChoices, destinations, destinationInfo, deviceRoutes } from './packets.js';
+import { initial, prepareBitEditing, advance, nextEvent, flipFrameBit, connectedLinks, currentLink, labLinks, routeChoices, destinations, destinationInfo, deviceRoutes, read16 } from './packets.js';
 import PacketInspector from './PacketInspector.jsx';
+import FragmentDelivery from './FragmentDelivery.jsx';
 
 const nodes = [
   { id: 'laptop', name: 'Laptop', ip: '192.168.1.10', x: 10, y: 52, icon: '▣' },
@@ -14,6 +15,7 @@ const nodes = [
   { id: 'host-a', name: 'Host A', ip: '172.16.0.10', x: 38, y: 15, icon: '▣' },
   { id: 'host-b', name: 'Host B', ip: '172.16.0.11', x: 85, y: 15, icon: '▣' },
   { id: 'firewall', name: 'Firewall', ip: '10.0.0.1', x: 77, y: 52, icon: '▥' },
+  { id: 'relay', name: 'Relay router', ip: '', x: 85, y: 31, icon: '◉' },
 ];
 export default function NetworkSimulator() {
   const [sim, setSim] = useState(initial);
@@ -28,18 +30,24 @@ export default function NetworkSimulator() {
   const [speed, setSpeed] = useState(1);
   const [message, setMessage] = useState('Hello');
   const [selected, setSelected] = useState(null);
+  const [selectedFragment, setSelectedFragment] = useState(null);
   useEffect(() => {
     if (sim.status !== 'playing') return;
     const timer = setInterval(() => setSim(s => advance(s, links, protocol)), 40 / speed);
     return () => clearInterval(timer);
   }, [sim.status, links, protocol, speed]);
   const createPacket = () => initial(protocol, message || 'Hello', destination, lanMode, serverMtu);
-  const send = () => setSim({ ...createPacket(), status: 'playing' });
+  const startPacket = status => {
+    setSelectedFragment(null);
+    setSim({ ...createPacket(), status });
+  };
+  const send = () => startPacket('playing');
   const editBits = () => {
+    setSelectedFragment(null);
     setSim(prepareBitEditing(protocol, message || 'Hello', destination, lanMode, serverMtu));
     setDetail('bits');
   };
-  const reset = () => { setSim(initial()); setLinks(connectedLinks()); setServerMtu(1500); setProtocol('TCP'); setDestination(0); setLanMode('switch'); setMessage('Hello'); setZoom(1); setDetail('network'); setSelected(null); };
+  const reset = () => { setSim(initial()); setLinks(connectedLinks()); setServerMtu(1500); setProtocol('TCP'); setDestination(0); setLanMode('switch'); setMessage('Hello'); setZoom(1); setDetail('network'); setSelected(null); setSelectedFragment(null); };
   const flip = offset => setSim(s => flipFrameBit(s, offset));
   const stepPaused = () => setSim(state => {
     if (state.status !== 'paused') return state;
@@ -51,10 +59,9 @@ export default function NetworkSimulator() {
   const pulseProgress = sim.status === 'paused' && sim.progress === 0 ? .5 : sim.progress;
   const progress = sim.phase === 'wire' ? pulseProgress
     : sim.phase.startsWith('receive') || sim.phase === 'reassemble' ? 1 : 0;
-  const fragmentInFlight = sim.phase === 'wire' && sim.fragments?.[sim.fragmentIndex];
   const x = from.x + (to.x - from.x) * progress;
   const y = from.y + (to.y - from.y) * progress;
-  const routes = routeChoices(links, destination);
+  const routes = routeChoices(links, destination, read16((active ? sim : createPacket()).frame, 16) > serverMtu);
   const best = routes.find(route => Number.isFinite(route.distance));
   const localRoutes = deviceRoutes(selected?.id, links, lanMode);
   const target = destinationInfo(destination, lanMode);
@@ -68,6 +75,7 @@ export default function NetworkSimulator() {
       <div className="canvas"><div className="map" style={{ transform: `scale(${zoom})` }}>
         <svg viewBox="0 0 1000 500" preserveAspectRatio="none" className="wires">
           {labLinks.map(([a, b], index) => {
+            if (index >= 10 && serverMtu === 1500) return null;
             const toggle = () => setLinks(previous => previous.map((up, i) => i === index ? !up : up));
             const coordinates = { x1: nodes[a].x * 10, y1: nodes[a].y * 5, x2: nodes[b].x * 10, y2: nodes[b].y * 5 };
             return <g key={index} className="wire" role="button" tabIndex={0} aria-label={`${nodes[a].name} to ${nodes[b].name}`} aria-pressed={links[index]} onClick={toggle} onKeyDown={event => {
@@ -90,29 +98,46 @@ export default function NetworkSimulator() {
           })}
         </svg>
         {nodes.map((node, index) => {
+          if (node.id === 'relay' && serverMtu === 1500) return null;
           const address = index === 7 || index === 8 ? destinationInfo(index - 6, lanMode).ip.join('.') : node.ip;
           return <button key={node.id} onClick={() => setSelected(node)} className={`node ${selected?.id === node.id ? 'selected' : ''}`} style={{ left: `${node.x}%`, top: `${node.y}%` }}>
             <span className="nodeicon">{node.icon}</span>
             <strong>{node.id === 'lan' ? lanName : node.name}</strong>
-            <small>{address || (node.id === 'lan' && lanMode === 'router' ? 'Layer 3' : 'Layer 2')}</small>
+            <small>{address || (node.id === 'relay' ? '28 B exit MTU' : node.id === 'lan' && lanMode === 'router' ? 'Layer 3' : 'Layer 2')}</small>
           </button>;
         })}
-        {active && sim.phase !== 'retry-wait' && !arp && (
+        {active && !sim.fragments && sim.phase !== 'retry-wait' && !arp && (
           (hubRepeat ? [1, 2].filter(host => links[6 + host]) : [null]).map(host => {
             const endpoint = host ? nodes[6 + host] : null;
             const packetX = endpoint ? from.x + (endpoint.x - from.x) * pulseProgress : x;
             const packetY = endpoint ? from.y + (endpoint.y - from.y) * pulseProgress : y;
             return <button key={host ?? 'packet'} className={`packet ${sim.dirty ? 'corrupt' : ''}`}
               style={{ left: `${packetX}%`, top: `${packetY}%` }}
-              title={fragmentInFlight ? `Fragment ${sim.fragmentIndex + 1} · ${fragmentInFlight.length} IPv4 bytes`
-                : endpoint ? `Repeated frame toward ${endpoint.name} · Pause and inspect` : 'Pause and inspect packet'}
+              title={endpoint ? `Repeated frame toward ${endpoint.name} · Pause and inspect` : 'Pause and inspect packet'}
               onClick={() => { setSim(state => ({ ...state, status: 'paused' })); setDetail('packet'); }}>
-              {fragmentInFlight ? sim.fragmentIndex + 1 : '◆'}
+              ◆
             </button>;
           })
         )}
+        {sim.phase === 'fragment-transit' && sim.fragments.map((piece, index) => {
+          if (piece.leg === piece.path.length) return null;
+          const edge = piece.path[piece.leg];
+          const [a, b] = labLinks[edge].map(node => nodes[node]);
+          const queue = sim.fragments.slice(0, index).filter(other => other.path[other.leg] === edge).length;
+          const travel = Math.max(0, pulseProgress - queue * .12);
+          const size = piece.label.includes('.') ? 15 : 19;
+          return <button key={piece.label} className="packet fragment-marker"
+            style={{ left: `${a.x + (b.x - a.x) * travel}%`, top: `${a.y + (b.y - a.y) * travel}%`, width: size, height: size }}
+            title={`Fragment ${piece.label} · ${piece.length} IPv4 bytes`}
+            aria-pressed={selectedFragment?.label === piece.label}
+            onClick={() => {
+              setSelectedFragment(piece);
+              setSim(state => ({ ...state, status: 'paused' }));
+            }}>{piece.label}</button>;
+        })}
       </div><div className="canvasfoot"><span>● LIVE TOPOLOGY</span><span>Click the glowing packet to inspect</span></div></div>
-      <div className="timeline"><div><span className="eyebrow">TRANSMISSION</span><strong>{sim.status === 'idle' ? 'Ready when you are' : `${from.name} → ${to.name}`}</strong><small>Attempt {sim.attempt} · TTL {ttl}</small></div><div className="controls">{!active ? <><button className="primary" onClick={send}>▶ Send packet</button><button onClick={() => setSim({ ...createPacket(), status: 'paused' })}>Start paused</button><button className="edit-bits" onClick={editBits}>Edit bits</button></> : <><button className="primary" onClick={() => setSim(s => ({ ...s, status: s.status === 'playing' ? 'paused' : 'playing' }))}>{sim.status === 'playing' ? 'Ⅱ Pause' : '▶ Resume'}</button><button disabled={sim.status !== 'paused'} onClick={() => setSim(s => { let next = nextEvent({ ...s, status: 'playing' }, links); return next.status === 'playing' ? { ...next, status: 'paused' } : next; })}>Step event →</button></>}<select value={speed} onChange={e => setSpeed(Number(e.target.value))} aria-label="Simulation speed"><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select></div></div>
+      <div className="timeline"><div><span className="eyebrow">TRANSMISSION</span><strong>{sim.status === 'idle' ? 'Ready when you are' : `${from.name} → ${to.name}`}</strong><small>Attempt {sim.attempt} · TTL {ttl}</small></div><div className="controls">{!active ? <><button className="primary" onClick={send}>▶ Send packet</button><button onClick={() => startPacket('paused')}>Start paused</button><button className="edit-bits" onClick={editBits}>Edit bits</button></> : <><button className="primary" onClick={() => setSim(s => ({ ...s, status: s.status === 'playing' ? 'paused' : 'playing' }))}>{sim.status === 'playing' ? 'Ⅱ Pause' : '▶ Resume'}</button><button disabled={sim.status !== 'paused'} onClick={() => setSim(s => { let next = nextEvent({ ...s, status: 'playing' }, links); return next.status === 'playing' ? { ...next, status: 'paused' } : next; })}>Step event →</button></>}<select value={speed} onChange={e => setSpeed(Number(e.target.value))} aria-label="Simulation speed"><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select></div></div>
+      {sim.fragments && <FragmentDelivery sim={sim} selected={selectedFragment} onSelect={setSelectedFragment} />}
       {selected?.id === 'router' && <section className="card">
         <h3>Router table · {target.name} {target.ip.join('.')}</h3>
         <p>Toggle a branch link to update the table. The backup route to the subnet goes through the firewall and reaches Subnet Router from the other side.</p>
@@ -125,18 +150,6 @@ export default function NetworkSimulator() {
           </tr>)}</tbody>
         </table>
         <p>Teaching model with immediate updates on two fixed branches.</p>
-      </section>}
-      {sim.fragments && <section className="card" aria-label="Fragment delivery">
-        <h3>Firewall → Server · IPv4 fragments</h3>
-        <div className="check-row">
-          {sim.fragments.map((fragment, index) => (
-            <span key={fragment.offset} className={index < sim.fragmentIndex ? 'check-good' : undefined}>
-              #{index + 1} · {fragment.length} B · offset {fragment.offset} · MF {Number(fragment.more)} · {index < sim.fragmentIndex ? 'received' : index === sim.fragmentIndex && active && sim.phase === 'wire' ? 'on wire' : 'waiting'}
-            </span>
-          ))}
-        </div>
-        {sim.phase === 'reassemble' && <p>All pieces are at the server. The next event reassembles them.</p>}
-        {(sim.phase.startsWith('receive') || sim.phase === 'delivered') && <p>Reassembled at the server. TCP or UDP can now read the original data.</p>}
       </section>}
       {active && arp && <p>{sim.phase === 'arp-reply'
         ? 'Green pulse · The matching host replies. Other hosts stay silent.'
@@ -182,7 +195,7 @@ export default function NetworkSimulator() {
         <select id="server-mtu" value={serverMtu} disabled={active} onChange={event => setServerMtu(Number(event.target.value))}>
           {[1500, 68, 52, 44, 36, 28].map(mtu => <option key={mtu} value={mtu}>{mtu} bytes</option>)}
         </select>
-        <p>Small values exaggerate fragmentation for short messages. Selecting a lab MTU allows IPv4 fragmentation for new server packets.</p>
+        <p>Lab MTUs enable fragmentation and reveal a parallel relay path. The relay can split pieces again at its 28-byte exit.</p>
       </div>
       <div className="section"><label>INSPECTION LEVEL</label><div className="choices">{['network', 'packet', 'bits'].map(d => <button key={d} onClick={() => d === 'bits' && !active ? editBits() : setDetail(d)} className={detail === d ? 'chosen' : ''}>{d}</button>)}</div>
       {detail === 'network' ? <div className="card"><span className="eyebrow">{selected ? 'SELECTED DEVICE' : 'HOW TO EXPLORE'}</span><h3>{selected ? selected.name : 'Start a transmission'}</h3><p>{selected ? `${selected.ip || 'Forwards frames within the local network.'}` : 'Send a packet, then pause or click it. Switch to packet or bits to look inside.'}</p><p>Click a dotted connection to toggle it on or off—even during a run.</p></div> : <div className="card"><h3>Inspect actual packet bytes</h3><p>The packet structure below the network shows each header field and its exact bits. Select a field, pause on a link, and change a bit to see which checks fail.</p><p>Use Step event to watch headers added at the source, replaced at routers, and removed at the destination.</p></div>}

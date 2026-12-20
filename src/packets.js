@@ -1,5 +1,5 @@
 import { crc32, encodeMessage } from './integrity.js';
-import { fragmentForMtu, reassembleFragments } from './fragmentation.js';
+import { fragmentForMtu, forwardFragment, reassembleFragments } from './fragmentation.js';
 export const read16 = (b, i) => (b[i] << 8) | b[i + 1];
 const write16 = (b, i, n) => { b[i] = (n >>> 8) & 255; b[i + 1] = n & 255; };
 export function checksum(b) {
@@ -10,7 +10,8 @@ export function checksum(b) {
 }
 const pseudo = (ip, length) => [...ip.slice(12, 20), 0, ip[9], length >>> 8, length & 255];
 const macs = [ [2,0,0,0,1,10], [2,0,0,0,1,1], [2,0,0,0,2,1], [2,0,0,0,2,2], [2,0,0,0,3,1], [2,0,0,0,3,20], [2,0,0,0,2,3], [2,0,0,0,3,2] ];
-export const labLinks = [[0, 1], [1, 2], [2, 3], [3, 9], [2, 5], [5, 9], [3, 6], [6, 7], [6, 8], [9, 4]];
+export const labLinks = [[0, 1], [1, 2], [2, 3], [3, 9], [2, 5], [5, 9], [3, 6], [6, 7], [6, 8], [9, 4], [9, 10], [10, 4]];
+const fragmentPaths = [[10, 11], [9]];
 export const destinations = [
   { name: 'Server', ip: [10, 0, 0, 20] },
   { name: 'Host A', ip: [172, 16, 0, 10] },
@@ -46,12 +47,13 @@ export function deviceRoutes(device, links, lanMode) {
   return rows[device] ?? [];
 }
 
-export function routeChoices(links, destination = 0) {
+export function routeChoices(links, destination = 0, multipath = false) {
   return [false, true].map(alternate => {
     const path = destination
       ? (alternate ? [4, 5, 3, 6, 6 + destination] : [2, 6, 6 + destination])
-      : [alternate ? 4 : 2, alternate ? 5 : 3, 9];
-    return { alternate, distance: path.every(link => links[link]) ? path.length : Infinity };
+      : [alternate ? 4 : 2, alternate ? 5 : 3];
+    const exitCost = destination ? 0 : links[9] ? 1 : multipath && links[10] && links[11] ? 2 : Infinity;
+    return { alternate, distance: path.every(link => links[link]) ? path.length + exitCost : Infinity };
   });
 }
 
@@ -164,7 +166,7 @@ export function nextEvent(s, links) {
       return event(s, `Subnet Router matched 172.16.0.0/24. ARP broadcasts: Who has ${target.ip.join('.')}?`, { phase: 'arp-request' });
     }
     const choice = s.hop === 2
-      ? routeChoices(links, s.destination).find(route => Number.isFinite(route.distance))
+      ? routeChoices(links, s.destination, read16(s.frame, 16) > s.serverMtu).find(route => Number.isFinite(route.distance))
       : { alternate: s.alternate };
     if (!choice) return loseFrame(s, 'Router has no route to the destination.');
     const frame = routeFrame(s.frame, s.hop, choice.alternate, 0, Boolean(s.destination));
@@ -175,9 +177,13 @@ export function nextEvent(s, links) {
   if (s.phase === 'route-frame') {
     if (s.hop === 5 && !s.destination && read16(s.frame, 16) > s.serverMtu) {
       if (s.frame[20] & 0x40) return loseFrame(s, 'Firewall: packet exceeds the MTU and Don’t Fragment is set.');
-      const fragments = fragmentForMtu(s.frame, s.serverMtu);
+      const paths = fragmentPaths.filter(path => path.every(link => links[link]));
+      if (!paths.length) return loseFrame(s, 'Firewall has no available fragment path to the server.');
+      const fragments = fragmentForMtu(s.frame, s.serverMtu).map((fragment, index) => ({
+        ...fragment, label: String(index + 1), path: paths[index % paths.length], leg: 0,
+      }));
       return event(s, `Firewall: packet exceeds the ${s.serverMtu}-byte MTU. Sending ${fragments.length} IPv4 fragments.`, {
-        phase: 'wire', fragments, fragmentIndex: 0,
+        phase: 'fragment-transit', fragments, fragmentRound: 0,
       });
     }
     return event(s, 'Forwarder added outgoing Ethernet addresses and a new FCS.', { phase: 'wire' });
@@ -190,17 +196,11 @@ export function nextEvent(s, links) {
       frame, originalFrame: [...frame], phase: 'receive-transport',
     });
   }
+  if (s.phase === 'fragment-transit') return advanceFragments(s, links);
   if (s.phase === 'receive-ip') return event(s, `${target.name}: validated IPv4 and removed its 20-byte header.`, { phase: 'receive-transport' });
   if (s.phase === 'receive-transport') return event(s, `${target.name}: validated the transport checksum and removed its header.`, { phase: 'receive-data' });
   if (s.phase === 'receive-data') return event(s, 'Application received the decoded message.', { phase: 'delivered', status: 'delivered' });
   if (!links[currentLink(s)]) return loseFrame(s, 'Link disconnected: frame lost. TTL did not change.');
-  if (s.fragments && s.phase === 'wire') {
-    const fragmentIndex = s.fragmentIndex + 1;
-    return event(s, `Server received fragment ${fragmentIndex} of ${s.fragments.length}.`, {
-      fragmentIndex,
-      phase: fragmentIndex === s.fragments.length ? 'reassemble' : 'wire',
-    });
-  }
   const valid = checks(s.frame);
   if (!valid.ethernet) {
     return loseFrame({ ...s, rejectedFcs: inspectChecks(s.frame) }, 'Bad Ethernet FCS: receiver discarded frame.');
@@ -234,6 +234,29 @@ export function nextEvent(s, links) {
   const receiverName = receiver === 3 ? (s.alternate ? 'Backup gateway' : 'Subnet Router') : names[receiver];
   return event(s, `${receiverName}: checked FCS, removed incoming Ethernet framing, and inspected the IPv4 header.`, { hop: receiver, phase: 'route-ip' });
 }
+function advanceFragments(state, links) {
+  const dropped = state.fragments.some(piece => piece.leg < piece.path.length && !links[piece.path[piece.leg]]);
+  if (dropped) return loseFrame(state, 'A fragment was lost on a disconnected link. The server cannot reassemble an incomplete datagram.');
+  let split = false;
+  const fragmentRound = state.fragmentRound + 1;
+  const fragments = state.fragments.flatMap(piece => {
+    if (piece.leg === piece.path.length) return [piece];
+    const leg = piece.leg + 1;
+    if (leg === piece.path.length) return [{ ...piece, leg, arrivalRound: fragmentRound }];
+    const forwarded = forwardFragment(piece, 28);
+    if (forwarded.length > 1) split = true;
+    return forwarded.map((part, index) => ({
+      ...part, leg, path: piece.path,
+      label: forwarded.length > 1 ? `${piece.label}.${index + 1}` : piece.label,
+    }));
+  });
+  const received = fragments.filter(piece => piece.leg === piece.path.length).length;
+  const complete = received === fragments.length;
+  const message = split ? 'Relay router: smaller MTU. Split oversized fragments again and forwarded the pieces.'
+    : `Server collected ${received} of ${fragments.length} fragments.`;
+  return event(state, message, { fragments, fragmentRound, phase: complete ? 'reassemble' : 'fragment-transit' });
+}
+
 function loseFrame(s, reason) {
   if (s.protocol === 'TCP' && s.attempt === 1) {
     return event(s, `${reason} TCP is waiting for an acknowledgment.`, { phase: 'retry-wait' });

@@ -42,6 +42,6 @@ Choose Host A or Host B to explore the 172.16.0.0/24 subnet. This branch models 
 
 Both gateways connect to a routed firewall, and the server is an endpoint behind it. If the direct subnet link is down, the main router can select the backup gateway and the firewall can forward toward Subnet Router. The route table models immediate updates over these fixed paths. The firewall allows all lab traffic and the Proxy selector provides explanations only.
 
-For the IPv4 fragmentation lab, select Server and set the Firewall → Server MTU to 28 bytes. The simulator clears Don't Fragment for new server packets at a lab MTU, forwards numbered pieces one at a time, and reassembles at the server. The small MTUs are for teaching. Fragment transit has no individual bit editing or out-of-order delivery.
+For the IPv4 fragmentation lab, select Server, keep TCP and Hello, and set the Firewall → Server MTU to 36 bytes. The lab clears Don't Fragment and assigns IPv4 fragments to a direct path and a parallel relay path. The relay's 28-byte exit can split a fragment again. The server collects and reassembles pieces by offset, including when a piece on the direct path arrives first. The small MTUs, alternating path assignment, and shared animation clock are teaching simplifications. Fragment transit has no individual bit editing.
 
 

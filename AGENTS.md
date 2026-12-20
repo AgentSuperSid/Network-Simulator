@@ -11,6 +11,8 @@ The only active local project folder on this computer is `C:\Users\Anvitha\Docum
 
 ## Product direction
 
+When the user proposes a networking idea, connect it to how real networks behave, correct misconceptions with a practical explanation, and explain any teaching simplifications. Build toward strong networking intuition and a simple, resettable lab where learners can experiment with simulated packets and links.
+
 Build an educational network simulator that starts with a readable topology and progressively reveals frames, packets, segments, bytes, and bits as the learner zooms in. It must remain visual and low-text, while making failures, corruption, forwarding, and recovery understandable.
 
 This is a teaching model, not a security tool and not a wire-accurate protocol stack. Any attacker interactions must be safe, local simulations with no real scanning, traffic generation, credential capture, or exploit execution.

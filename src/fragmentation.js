@@ -32,13 +32,26 @@ export function fragmentForMtu(frame, mtu) {
 function splitDatagram(frame, count, chunkSize) {
   const header = frame.slice(ipStart, ipStart + headerSize);
   const data = frame.slice(ipStart + headerSize, ipStart + read16(frame, ipStart + 2));
+  return splitPayload(header, data, count, chunkSize);
+}
+
+export function forwardFragment(fragment, mtu) {
+  const header = [...fragment.header];
+  header[8]--;
+  const chunkSize = 8 * Math.floor((mtu - headerSize) / 8);
+  const count = fragment.length <= mtu ? 1 : 1 + Math.ceil((fragment.length - mtu) / chunkSize);
+  return splitPayload(header, fragment.bytes, count, chunkSize, fragment.offset, fragment.more);
+}
+
+function splitPayload(header, data, count, chunkSize, base = 0, moreAfter = false) {
   return Array.from({ length: count }, (_, index) => {
     const start = index * chunkSize;
-    const more = index < count - 1;
-    const bytes = data.slice(start, more ? start + chunkSize : undefined);
+    const hasNext = index < count - 1;
+    const more = hasNext || moreAfter;
+    const bytes = data.slice(start, hasNext ? start + chunkSize : undefined);
     const fragmentHeader = [...header];
     const length = headerSize + bytes.length;
-    const offset = start / 8;
+    const offset = base + start / 8;
     fragmentHeader[2] = length >> 8;
     fragmentHeader[3] = length & 255;
     fragmentHeader[6] = (more ? 0x20 : 0) | (offset >> 8);

@@ -5,23 +5,28 @@ import { encodeMessage } from './integrity.js';
 import { connectedLinks, currentLink, routeChoices, deviceRoutes } from './packets.js';
 import { fragmentDatagram, maxFragments, reassembleFragments } from './fragmentation.js';
 
-test('server link MTU fragments at the firewall and reassembles at the server', () => {
-  let state = { ...initial('TCP', 'Hello', 0, 'switch', 28), status: 'playing' };
+test('fragments travel on two paths, split again at relay, and reassemble at server', () => {
+  let state = { ...initial('TCP', 'Hello', 0, 'switch', 36), status: 'playing' };
   const topology = connectedLinks();
-  const onWire = [];
+  const arrival = [];
   for (let step = 0; step < 40 && state.status === 'playing'; step++) {
-    if (state.phase === 'wire' && state.fragments) {
-      assert.equal(currentLink(state), 9);
-      const piece = state.fragments[state.fragmentIndex];
-      assert.ok(piece.length <= 28);
-      assert.equal(checksum(piece.header), 0);
-      onWire.push(piece.offset);
+    if (state.phase === 'fragment-transit') {
+      for (const piece of state.fragments) {
+        assert.equal(checksum(piece.header), 0);
+        if (piece.leg === piece.path.length && !arrival.includes(piece.offset)) arrival.push(piece.offset);
+        if (piece.label.includes('.')) assert.ok(piece.length <= 28);
+      }
     }
     state = nextEvent(state, topology);
   }
-  assert.deepEqual(onWire, [0, 1, 2, 3]);
+  assert.deepEqual(arrival, [2]);
   assert.equal(state.status, 'delivered');
-  assert.equal(state.fragmentIndex, 4);
+  assert.deepEqual(state.fragments.map(piece => [piece.label, piece.offset, piece.path]), [
+    ['1.1', 0, [10, 11]], ['1.2', 1, [10, 11]], ['2', 2, [9]],
+  ]);
+  assert.deepEqual(state.fragments.map(piece => piece.more), [true, true, false]);
+  assert.deepEqual(state.fragments.map(piece => piece.arrivalRound), [2, 2, 1]);
+  assert.equal(state.fragments[0].header[8], state.fragments[2].header[8] - 1);
   assert.deepEqual(payload(state.frame), encodeMessage('Hello'));
   assert.deepEqual(checks(state.frame), { ethernet: true, ip: true, transport: true });
 });
